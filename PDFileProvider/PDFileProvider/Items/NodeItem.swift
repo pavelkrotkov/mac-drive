@@ -23,6 +23,22 @@ import UniformTypeIdentifiers
 public var PDFileProviderDecryptName: (Node) throws -> String = { try $0.decryptNameWithCryptoGo(signatureKeys: []) }
 #endif
 
+#if os(macOS)
+extension DriveOfflinePreference {
+    private static let sharedDefaults = UserDefaults(suiteName: PDCore.Constants.appGroup)
+
+    static func forShare(_ shareID: String) -> DriveOfflinePreference? {
+        guard !shareID.isEmpty, let sharedDefaults else { return nil }
+        return DriveOfflinePreference(shareID: shareID, defaults: sharedDefaults)
+    }
+
+    static func protects(_ identifier: NSFileProviderItemIdentifier) -> Bool {
+        guard let node = NodeIdentifier(identifier) else { return false }
+        return forShare(node.shareID)?.isEnabled == true
+    }
+}
+#endif
+
 public class NodeItem: NSObject, NSFileProviderItem {
 
     public convenience init(node: Node) throws {
@@ -92,6 +108,8 @@ public class NodeItem: NSObject, NSFileProviderItem {
         self.capabilities = item.capabilities ?? []
         #if os(macOS)
         self.contentPolicy = item.contentPolicy ?? .inherited
+        self.decorations = (item as? NSFileProviderItemDecorating)?.decorations
+        self.userInfo = item.userInfo ?? nil
         #endif
         self.contentType = item.contentType ?? .folder
         self.isUploaded = item.isUploaded ?? false
@@ -150,7 +168,7 @@ public class NodeItem: NSObject, NSFileProviderItem {
     private static let sharedFileDecoration = NSFileProviderItemDecorationIdentifier(rawValue: "\(sharedDecorationPrefix).file")
     private static let keepDownloadedDecoration = NSFileProviderItemDecorationIdentifier(rawValue: "\(badgeDecorationPrefix).checkmark")
 
-    private static func decorations(_ node: Node) -> [NSFileProviderItemDecorationIdentifier]? {
+    private static func decorations(_ node: Node, showsOfflineBadge: Bool) -> [NSFileProviderItemDecorationIdentifier]? {
         let isShared = NodeItem.isShared(node)
         var decorations = [NSFileProviderItemDecorationIdentifier]()
         if isShared && node is Folder {
@@ -164,7 +182,7 @@ public class NodeItem: NSObject, NSFileProviderItem {
             ]
         }
 
-        if node.isAvailableOffline {
+        if showsOfflineBadge {
             decorations.append(keepDownloadedDecoration)
         }
 
@@ -201,20 +219,6 @@ public class NodeItem: NSObject, NSFileProviderItem {
 
             return capabilities
         }
-    }
-
-    private static func contentPolicy(_ node: Node) -> NSFileProviderContentPolicy {
-        #if os(macOS)
-        if node.isMarkedOfflineAvailable {
-            return .downloadEagerlyAndKeepDownloaded
-        } else if node.isInheritingOfflineAvailable {
-            return .inherited
-        } else {
-            return .downloadLazily
-        }
-        #else
-        return .inherited
-        #endif
     }
 
     private struct NodeProperties {
@@ -325,8 +329,18 @@ public class NodeItem: NSObject, NSFileProviderItem {
         userInfo["inherit_keep_downloaded"] = node.isInheritingOfflineAvailable
 
 #if os(macOS)
-        let decorations = NodeItem.decorations(node)
-        let contentPolicy = NodeItem.contentPolicy(node)
+        let enabled = DriveOfflinePreference.forShare(node.shareID)?.isEnabled == true
+        let policy = DriveOfflinePolicy(
+            enabled: enabled,
+            identifier: itemIdentifier,
+            eligible: node.state == .active && node.isDownloadable && !node.isTrashInheriting
+                && (node as? File)?.isDraft() != true,
+            marked: node.isMarkedOfflineAvailable,
+            inherited: node.isInheritingOfflineAvailable
+        )
+        userInfo["drive_offline"] = enabled
+        let decorations = NodeItem.decorations(node, showsOfflineBadge: policy.showsBadge)
+        let contentPolicy = policy.contentPolicy
 #endif
         let capabilities = NodeItem.capabilities(node)
 
@@ -420,6 +434,7 @@ public extension NodeItem {
         return areBaseFieldsSame &&
             isCreationDateSame &&
             lhs.decorations == rhs.decorations &&
+            lhs.contentPolicy == rhs.contentPolicy &&
             lhs.itemVersion.contentVersion == rhs.itemVersion.contentVersion &&
             MetadataVersion(from: lhs.itemVersion.metadataVersion)! == MetadataVersion(from: rhs.itemVersion.metadataVersion)!
 #endif

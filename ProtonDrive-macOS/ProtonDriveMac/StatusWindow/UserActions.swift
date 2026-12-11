@@ -75,6 +75,8 @@ import PDCore
     func openDriveFolder(fileLocation: String?)
 
     // FileProvider
+    func mainShareForOfflineSync() -> String?
+    func offlinePreferenceChanged()
     func keepDownloaded(paths: [String])
     func keepOnlineOnly(paths: [String])
 
@@ -454,6 +456,14 @@ class UserActions {
 
         init(delegate: UserActionsDelegate?) {
             self.delegate = delegate
+        }
+
+        func mainShareForOfflineSync() -> String? {
+            delegate?.mainShareForOfflineSync()
+        }
+
+        func offlinePreferenceChanged() {
+            delegate?.offlinePreferenceChanged()
         }
 
         func keepDownloaded(paths: [String]) {

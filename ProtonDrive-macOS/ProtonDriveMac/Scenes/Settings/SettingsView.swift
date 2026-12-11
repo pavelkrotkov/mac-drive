@@ -237,6 +237,25 @@ private struct SettingsSystemSection<ViewModel: SettingsViewModelProtocol>: View
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Toggle(isOn: $viewModel.alwaysKeepOffline) {
+                Text(Localization.setting_system_keep_offline)
+                Spacer()
+            }
+            .toggleStyle(SwitchToggleStyle())
+            .tint(ColorProvider.InteractionNorm)
+            .disabled(!viewModel.offlinePreferenceAvailable)
+            Text(Localization.setting_system_keep_offline_description)
+                .font(.callout)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if viewModel.offlineRefreshPending {
+                Text(Localization.setting_system_keep_offline_pending)
+                    .font(.callout)
+                    .foregroundColor(ColorProvider.SignalInfo)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
             Toggle(isOn: $viewModel.isLaunchOnBootEnabled) {
                 Text(Localization.setting_system_launch_on_startup)
                 Spacer()
@@ -497,6 +516,9 @@ struct SettingsViewPreview: PreviewProvider {
         var version: String = Constants.versionDigits
         var isStorageWarning: Bool = false
         var isStorageFull: Bool = false
+        var alwaysKeepOffline = false
+        var offlinePreferenceAvailable = true
+        var offlineRefreshPending = false
         var isLaunchOnBootEnabled: Bool = true
         var isFullResyncAlwaysVisible: Bool = true
         var offersDomainRemovalOnSignOut: Bool = true

@@ -36,7 +36,7 @@
 		<array>
 			<dict>
 				<key>NSExtensionFileProviderActionActivationRule</key>
-				<string>SUBQUERY ( fileproviderItems, $item, $item.itemIdentifier != "NSFileProviderRootContainerItemIdentifier" &amp;&amp; $item.userInfo.keep_downloaded != YES &amp;&amp; $item.userInfo.inherit_keep_downloaded != YES ).@count &gt; 0</string>
+				<string>SUBQUERY ( fileproviderItems, $item, $item.itemIdentifier != "NSFileProviderRootContainerItemIdentifier" &amp;&amp; $item.userInfo.drive_offline != YES &amp;&amp; $item.userInfo.keep_downloaded != YES &amp;&amp; $item.userInfo.inherit_keep_downloaded != YES ).@count &gt; 0</string>
 				<key>NSExtensionFileProviderActionIdentifier</key>
 				<string>ch.protonmail.drive.fileprovider.action.keep_downloaded</string>
 				<key>NSExtensionFileProviderActionName</key>
@@ -44,7 +44,7 @@
 			</dict>
 			<dict>
 				<key>NSExtensionFileProviderActionActivationRule</key>
-				<string>SUBQUERY ( fileproviderItems, $item, ($item.itemIdentifier != "NSFileProviderRootContainerItemIdentifier" &amp;&amp; $item.isUploaded == YES &amp;&amp; ($item.isDownloaded == YES || $item.isDownloading == YES) ) ).@count &gt; 0</string>
+				<string>SUBQUERY ( fileproviderItems, $item, ($item.itemIdentifier != "NSFileProviderRootContainerItemIdentifier" &amp;&amp; $item.userInfo.drive_offline != YES &amp;&amp; $item.isUploaded == YES &amp;&amp; ($item.isDownloaded == YES || $item.isDownloading == YES) ) ).@count &gt; 0</string>
 				<key>NSExtensionFileProviderActionIdentifier</key>
 				<string>ch.protonmail.drive.fileprovider.action.remove_download</string>
 				<key>NSExtensionFileProviderActionName</key>

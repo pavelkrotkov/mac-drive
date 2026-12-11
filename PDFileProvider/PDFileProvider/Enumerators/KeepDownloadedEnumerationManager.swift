@@ -106,6 +106,10 @@ public class KeepDownloadedEnumerationManager {
     private func rawInheritKeepDownloadedState(for nodes: [Node]) {
         nodes.forEach {
             if let parent = $0.parentFolder {
+                #if os(macOS)
+                // Delayed propagation of an earlier Finder action must preserve independent pins.
+                if $0.isMarkedOfflineAvailable && DriveOfflinePreference.forShare($0.shareID)?.isEnabled == true { return }
+                #endif
                 $0.isMarkedOfflineAvailable = false
                 $0.isInheritingOfflineAvailable = parent.isAvailableOffline
             }
@@ -252,6 +256,10 @@ public class KeepDownloadedEnumerationManager {
     private func evict(_ identifiers: [NSFileProviderItemIdentifier]) async {
         await identifiers.forEach { identifier in
             do {
+                #if os(macOS)
+                // waitForChanges may have outlived the user's Online Only request.
+                guard !DriveOfflinePreference.protects(identifier) else { return }
+                #endif
                 // Still attempt to evict even if waiting for changes fails
                 try await fileProviderManager.evictItem(identifier: identifier)
                 Log.info("Evicted item \(identifier.rawValue)", domain: .offlineAvailable)

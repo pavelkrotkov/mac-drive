@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export TMPDIR="$PWD/.build/offline-tests"
+mkdir -p "$TMPDIR"
+export CLANG_MODULE_CACHE_PATH="$TMPDIR/modules"
+export SWIFT_MODULECACHE_PATH="$TMPDIR/modules"
+swiftc -target "$(uname -m)-apple-macosx13.0" -warnings-as-errors \
+    PDFileProvider/PDFileProvider/DriveOfflinePreference.swift \
+    PDFileProvider/PDFileProvider/DriveOfflineRefresh.swift \
+    PDFileProvider/PDFileProvider/Enumerators/EnumerationPage.swift \
+    Tests/DriveOfflineTests.swift -o "$TMPDIR/DriveOfflineTests"
+"$TMPDIR/DriveOfflineTests"

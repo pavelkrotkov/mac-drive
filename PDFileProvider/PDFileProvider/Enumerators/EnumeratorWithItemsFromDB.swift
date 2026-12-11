@@ -25,28 +25,30 @@ protocol EnumeratorWithItemsFromDB {
 /// "Item" enumerations are when listing the contents of a directory.
 extension EnumeratorWithItemsFromDB {
 
-    func fetchPageFromDB(_ containerType: FileOperationEvent.ContainerType, _ page: Int, pageSize: Int, observers: [NSFileProviderEnumerationObserver], model: Model) {
+    func fetchPageFromDB(_ containerType: FileOperationEvent.ContainerType, _ page: Int, pageSize: Int, observers: [NSFileProviderEnumerationObserver], model: Model,
+                         pageResult: (_ complete: Bool, _ more: Bool) -> Void = { _, _ in }) {
         Log.trace()
 
         let allChildren = model.childrenObserver.fetchedObjects
         Log.info("Fetched \(allChildren.count) nodes from DB", domain: .enumerating)
 
-        let childrenGroups = allChildren.splitInGroups(of: pageSize)
-        guard childrenGroups.count > page else {
+        let batch = EnumerationPage(allChildren, page: page, size: pageSize)
+        guard !batch.rows.isEmpty else {
+            pageResult(page == 0, false)
             Log.event(.enumerateItems(.succeeded(.init(containerType: containerType, itemEnumerationMode: .db, enumeratedItemIDs: [], hasMorePages: false))))
             observers.forEach { $0.finishEnumerating(upTo: nil) }
             return
         }
-        var children = childrenGroups[page]
+        var children = batch.rows
 
         guard let moc = allChildren.first?.managedObjectContext else {
+            pageResult(false, false)
             Log.event(.enumerateItems(.failed(.init(containerType: containerType, errorMessage: "No MOC for allChildren"))))
             observers.forEach { $0.finishEnumerating(upTo: nil) }
             return
         }
 
         #if os(macOS)
-        let originalChildrenCount = children.count
         moc.performAndWait {
             // exclude drafts from enumeration
             children = children.filter {
@@ -54,9 +56,6 @@ extension EnumeratorWithItemsFromDB {
                 return !file.isDraft()
             }
         }
-        let draftsCount = originalChildrenCount - children.count
-        #else
-        let draftsCount = 0
         #endif
 
         let items = children.compactMap {
@@ -69,7 +68,8 @@ extension EnumeratorWithItemsFromDB {
         }
         observers.forEach { $0.didEnumerate(items) }
 
-        let hasMorePages = (items.count + draftsCount) == pageSize
+        let hasMorePages = batch.hasMore
+        pageResult(items.count == children.count, hasMorePages)
 
         Log.event(.enumerateItems(.succeeded(.init(containerType: containerType, itemEnumerationMode: .db, enumeratedItemIDs: items.map(\.itemIdentifier.logIdentifier), hasMorePages: hasMorePages))))
 

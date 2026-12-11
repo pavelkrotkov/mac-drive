@@ -2143,6 +2143,21 @@ extension AppCoordinator: UserActionsDelegate {
         }
     }
 
+    func mainShareForOfflineSync() -> String? {
+        guard let tower = postLoginServices?.tower else { return nil }
+        return tower.rootFolderIdentifier(moc: tower.storage.backgroundContext)?.shareID
+    }
+
+    func offlinePreferenceChanged() {
+        Task {
+            do {
+                try await domainOperationsService.signalEnumerator(reason: .keepDownloadedStateChanged)
+            } catch {
+                Log.error("Offline preference saved, waiting for File Provider", error: error, domain: .offlineAvailable)
+            }
+        }
+    }
+
     func keepDownloaded(paths: [String]) {
         Task {
             do {

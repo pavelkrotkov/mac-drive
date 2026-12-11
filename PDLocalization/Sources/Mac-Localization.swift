@@ -419,6 +419,10 @@ public class Localization {
     /// "Downloading new version ..."
     public static var setting_system_downloading: String { localized(key: "setting_system_downloading", table: "Mac-Localizable") }
 
+    public static var setting_system_keep_offline: String { localized(key: "setting_system_keep_offline", table: "Mac-Localizable") }
+    public static var setting_system_keep_offline_description: String { localized(key: "setting_system_keep_offline_description", table: "Mac-Localizable") }
+    public static var setting_system_keep_offline_pending: String { localized(key: "setting_system_keep_offline_pending", table: "Mac-Localizable") }
+
     /// "Toggle title"
     /// "Launch on startup"
     public static var setting_system_launch_on_startup: String { localized(key: "setting_system_launch_on_startup", table: "Mac-Localizable") }

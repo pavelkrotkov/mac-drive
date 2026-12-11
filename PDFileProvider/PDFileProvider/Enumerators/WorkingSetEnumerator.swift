@@ -29,6 +29,9 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
     var resyncEnumerationTask: Task<Void, Never>?
 
     private let pageSize: Int
+    #if os(macOS)
+    private var offlineEnumeration = OfflineEnumeration()
+    #endif
 
     let enumerationObserver: EnumerationObserverProtocol?
 
@@ -107,7 +110,19 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
             return
         }
         model.loadFromCache()
-        self.fetchPageFromDB(.workingSet, page.int, pageSize: pageSize, observers: observers, model: model)
+        #if os(macOS)
+        let preference = DriveOfflinePreference.forShare(model.shareID)
+        if let preference {
+            offlineEnumeration.begin(page: page.int, preference: preference)
+        }
+        #endif
+        self.fetchPageFromDB(.workingSet, page.int, pageSize: pageSize, observers: observers, model: model) { complete, more in
+            #if os(macOS)
+            if let preference {
+                offlineEnumeration.finish(preference: preference, complete: complete, more: more)
+            }
+            #endif
+        }
     }
 
     // MARK: Changes
@@ -128,6 +143,17 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
             Log.trace("Working set enumeration", domain: .enumerating)
             let observers = [observer, enumerationObserver?.changes as? NSFileProviderChangeObserver].compactMap { $0 }
             let model = try self.reinitializeModelIfNeeded()
+            #if os(macOS)
+            // A toggle changes local policy even if the server event anchor has not moved.
+            // Leave ongoing full resync and recovery modes in control of their own anchors.
+            if resyncEnumerationServiceProperty.changesEnumerationMode == .eventLoop,
+               !resyncEnumerationServiceProperty.fullResyncInProgress,
+               let preference = DriveOfflinePreference.forShare(model.shareID),
+               resyncEnumerationServiceProperty.offlineRefresh.consumeWakeup(for: preference) {
+                observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
+                return
+            }
+            #endif
             self.enumerateChanges(model.shareID, .workingSet, observers, syncAnchor, "WorkingSetEnumerator")
         } catch {
             observer.finishEnumeratingWithError(Errors.mapLegacyErrorToFileProviderError(Errors.failedToCreateModel))

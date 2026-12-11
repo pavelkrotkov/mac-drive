@@ -181,7 +181,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
 
         let context = tower.storage.synchronousContextPool.acquire()
         defer { tower.storage.synchronousContextPool.relinquish(context) }
-        guard tower.rootFolderAvailable(moc: context) else {
+        guard let rootID = tower.rootFolderIdentifier(moc: context) else {
             let message = "No root folder means the database was not bootstrapped yet by the main app. Disconnect the domain until the app reconnects it."
             Log.event(.extensionInit(.failed(.init(
                 id: domain.identifier.rawValue,
@@ -225,6 +225,10 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         updateLastLineBeforeHanging()
 
         self.setUpKeepDownloadedObservers()
+        observationCenter.addObserver(self, of: \.driveOfflineRequests) { [weak self] _ in
+            self?.refreshOfflinePolicy(rootID)
+        }
+        refreshOfflinePolicy(rootID)
         updateLastLineBeforeHanging()
 
         self.reenumerateIfNecessary()
@@ -266,6 +270,37 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         fileProviderExtensionPath = extensionExecutablePath
 
         Log.trace("FileProviderExtension launched from \(extensionExecutablePath)", domain: .fileProvider)
+    }
+
+    private func refreshOfflinePolicy(_ rootID: PDCore.NodeIdentifier) {
+        let preference = DriveOfflinePreference(shareID: rootID.shareID, defaults: Constants.appGroup.userDefaults)
+        Task { [offlineRefresh = resyncEnumerationService.offlineRefresh, weak self] in
+            await offlineRefresh.start(preference: preference, discover: { [weak self] in
+                guard let self, !self.resyncEnumerationService.fullResyncInProgress,
+                      !self.resyncEnumerationService.isForceRefreshing,
+                      let folder = self.tower.folderForNodeIdentifier(rootID, moc: self.tower.storage.backgroundContext)
+                else { throw NSFileProviderError(.cannotSynchronize) }
+
+                let cancel = CancelToken()
+                let config = ScanConfiguration(shouldIncludeDeletedItems: false,
+                                               collectScannedNodes: false,
+                                               skipFullyFetchedFolders: true)
+                try await withTaskCancellationHandler {
+                    try Task.checkCancellation()
+                    _ = try await self.tower.downloader.scanTrees(
+                        treesRootFolders: [folder], enumeration: { _, _ in },
+                        cancelToken: cancel, configuration: config
+                    )
+                } onCancel: {
+                    cancel.cancel()
+                }
+            }, signal: { [weak self] in
+                guard let self else { throw CancellationError() }
+                try await self.manager.signalEnumerator(for: .workingSet)
+            }, onFailure: { error in
+                Log.error("Offline refresh pending, will retry", error: error, domain: .offlineAvailable)
+            })
+        }
     }
 
     private func setUpKeepDownloadedObservers() {
@@ -406,6 +441,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.event(.extensionInvalidate(.started(.init(
             domainIdentifier: domain.identifier.rawValue
         ))))
+        Task { [offlineRefresh = resyncEnumerationService.offlineRefresh] in await offlineRefresh.invalidate() }
         networkCancellable?.cancel()
         stopObservingRunningAppChanges()
         globalProgressServiceSource?.shutdown()
@@ -627,6 +663,7 @@ extension FileProviderExtension {
 
             switch containerItemIdentifier {
             case .workingSet:
+                refreshOfflinePolicy(rootID)
                 let wse = WorkingSetEnumerator(tower: tower,
                                                keepDownloadedManager: keepDownloadedManager,
                                                resyncEnumerationService: resyncEnumerationService,
@@ -949,6 +986,12 @@ extension FileProviderExtension {
                                    itemsWithIdentifiers itemIdentifiers: [NSFileProviderItemIdentifier],
                                    moc: NSManagedObjectContext,
                                    completionBlockWrapper: CompletionBlockWrapper<Error?, Void, Void, Void>? = nil) -> Progress {
+        // Also guard stale Finder menus and requests sent through the app group.
+        if let shareID = tower.rootFolderIdentifier(moc: moc)?.shareID,
+           DriveOfflinePreference(shareID: shareID, defaults: Constants.appGroup.userDefaults).isEnabled {
+            completionBlockWrapper?(CocoaError(.userCancelled))
+            return Progress(unitsOfWork: 0)
+        }
         keepDownloadedManager.setKeepDownloadedState(to: keepDownloaded, for: itemIdentifiers, moc: moc)
 
         completionBlockWrapper?(nil)

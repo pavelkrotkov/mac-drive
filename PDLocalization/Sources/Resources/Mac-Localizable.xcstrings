@@ -13642,6 +13642,39 @@
         }
       }
     },
+    "setting_system_keep_offline" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always keep everything offline"
+          }
+        }
+      }
+    },
+    "setting_system_keep_offline_description" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep current and future files in My files on this Mac. Requires enough disk space. Proton Docs and Sheets stay online. Check download progress and errors in the menu bar."
+          }
+        }
+      }
+    },
+    "setting_system_keep_offline_pending" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for Drive to finish updating offline settings. Downloads may continue afterward."
+          }
+        }
+      }
+    },
     "setting_system_launch_on_startup" : {
       "comment" : "Toggle title",
       "extractionState" : "manual",
