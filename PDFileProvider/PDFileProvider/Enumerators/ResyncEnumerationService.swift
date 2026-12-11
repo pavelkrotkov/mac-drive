@@ -76,11 +76,8 @@ public final class ResyncEnumerationService {
     @NonOptionalSettingsStorage(UserDefaults.FileProvider.resyncEnumeratedItemTotalKey.rawValue, defaultValue: 0) private var resyncEnumeratedItemTotal: Int
     @RawRepresentableSettingsStorage(UserDefaults.FileProvider.shouldReenumerateItemsKey.rawValue, defaultValue: ChangesEnumerationMode.eventLoop) public private(set) var changesEnumerationMode: ChangesEnumerationMode
 
-    #if os(macOS)
-    public let offlineRefresh = DriveOfflineRefresh()
-    #endif
-
     public var isForceRefreshing: Bool = false
+    public var offlineRefreshRequest: String?
 
     /// Test override for the update-decryption group size; nil uses the production value.
     var decryptionGroupSizeOverrideForTesting: Int?

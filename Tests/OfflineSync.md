@@ -2,7 +2,7 @@
 
 Run ./tools/test-offline from the repository root on macOS with Swift and the
 macOS SDK. It uses in-memory preferences, synthetic identifiers, the production
-policy and paging code, and Finder predicates read from the extension plist.
+policy and preference code, and Finder predicates read from the extension plist.
 It does not register a domain or access a Proton account.
 
 ## Signed application checks
@@ -15,8 +15,7 @@ The public ad-hoc build cannot exercise this integration.
    Proton document. Pin one file and one folder individually.
 2. Turn on **Settings → System → Always keep everything offline**. Verify both
    Finder actions disappear. Leave the Drive window closed. Check the menu
-   bar for progress and sync errors. The settings message tracks metadata
-   enumeration only. A badge alone does not establish local availability.
+   bar for progress and sync errors. A badge alone does not establish local availability.
 3. Create a top-level file and a populated folder remotely. Move another
    folder to the root and edit a file remotely. After sync, disconnect from
    the network before reading the files. Compare all downloadable files

@@ -21,9 +21,7 @@ import PDCore
 import UniformTypeIdentifiers
 #if os(macOS)
 public var PDFileProviderDecryptName: (Node) throws -> String = { try $0.decryptNameWithCryptoGo(signatureKeys: []) }
-#endif
 
-#if os(macOS)
 extension DriveOfflinePreference {
     private static let sharedDefaults = UserDefaults(suiteName: PDCore.Constants.appGroup)
 

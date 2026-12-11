@@ -37,6 +37,10 @@ public extension UserDefaults {
         case refreshEventResyncPendingKey = "refreshEventResyncPending"
     }
     
+    @objc dynamic var fullResyncInProgressKey: Bool {
+        bool(forKey: FileProvider.fullResyncInProgressKey.rawValue)
+    }
+
     @objc dynamic var workingSetEnumerationInProgress: Bool {
         return bool(forKey: FileProvider.workingSetEnumerationInProgressKey.rawValue)
     }

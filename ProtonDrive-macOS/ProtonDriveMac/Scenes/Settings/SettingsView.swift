@@ -248,12 +248,6 @@ private struct SettingsSystemSection<ViewModel: SettingsViewModelProtocol>: View
                 .font(.callout)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if viewModel.offlineRefreshPending {
-                Text(Localization.setting_system_keep_offline_pending)
-                    .font(.callout)
-                    .foregroundColor(ColorProvider.SignalInfo)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
 
             Divider()
             Toggle(isOn: $viewModel.isLaunchOnBootEnabled) {
@@ -518,7 +512,6 @@ struct SettingsViewPreview: PreviewProvider {
         var isStorageFull: Bool = false
         var alwaysKeepOffline = false
         var offlinePreferenceAvailable = true
-        var offlineRefreshPending = false
         var isLaunchOnBootEnabled: Bool = true
         var isFullResyncAlwaysVisible: Bool = true
         var offersDomainRemovalOnSignOut: Bool = true

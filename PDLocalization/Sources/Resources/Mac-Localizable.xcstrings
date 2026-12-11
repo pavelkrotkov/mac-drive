@@ -13664,17 +13664,6 @@
         }
       }
     },
-    "setting_system_keep_offline_pending" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for Drive to finish updating offline settings. Downloads may continue afterward."
-          }
-        }
-      }
-    },
     "setting_system_launch_on_startup" : {
       "comment" : "Toggle title",
       "extractionState" : "manual",

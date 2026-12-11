@@ -29,9 +29,8 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
     var resyncEnumerationTask: Task<Void, Never>?
 
     private let pageSize: Int
-    #if os(macOS)
-    private var offlineEnumeration = OfflineEnumeration()
-    #endif
+    private var offlineRequest: String?
+    private var nextOfflinePage = 0
 
     let enumerationObserver: EnumerationObserverProtocol?
 
@@ -84,7 +83,19 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
         // not at the return of every `enumerateItems` call. Otherwise the coordinator would stop
         // waiting after just the first page, while the working set may span many more pages.
         let clearFlagIfStillSet: () -> Void = { [weak self] in self?.clearWorkingSetEnumerationFlagIfStillSet() }
-        let completionHook = WorkingSetEnumerationCompletionHook(onFinish: clearFlagIfStillSet)
+        if page.int == 0 {
+            offlineRequest = resyncEnumerationServiceProperty.offlineRefreshRequest
+        } else if page.int != nextOfflinePage {
+            offlineRequest = nil
+        }
+        nextOfflinePage = page.int + 1
+        let completionHook = WorkingSetEnumerationCompletionHook { [weak self] in
+            clearFlagIfStillSet()
+            #if os(macOS)
+            guard let self, let token = self.offlineRequest, let shareID = self.model?.shareID else { return }
+            DriveOfflinePreference.forShare(shareID)?.finishEnumeration(token)
+            #endif
+        }
 
         let observers: [NSFileProviderEnumerationObserver] = [
             observer,
@@ -110,18 +121,8 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
             return
         }
         model.loadFromCache()
-        #if os(macOS)
-        let preference = DriveOfflinePreference.forShare(model.shareID)
-        if let preference {
-            offlineEnumeration.begin(page: page.int, preference: preference)
-        }
-        #endif
-        self.fetchPageFromDB(.workingSet, page.int, pageSize: pageSize, observers: observers, model: model) { complete, more in
-            #if os(macOS)
-            if let preference {
-                offlineEnumeration.finish(preference: preference, complete: complete, more: more)
-            }
-            #endif
+        self.fetchPageFromDB(.workingSet, page.int, pageSize: pageSize, observers: observers, model: model) {
+            self.offlineRequest = nil
         }
     }
 
@@ -143,17 +144,6 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
             Log.trace("Working set enumeration", domain: .enumerating)
             let observers = [observer, enumerationObserver?.changes as? NSFileProviderChangeObserver].compactMap { $0 }
             let model = try self.reinitializeModelIfNeeded()
-            #if os(macOS)
-            // A toggle changes local policy even if the server event anchor has not moved.
-            // Leave ongoing full resync and recovery modes in control of their own anchors.
-            if resyncEnumerationServiceProperty.changesEnumerationMode == .eventLoop,
-               !resyncEnumerationServiceProperty.fullResyncInProgress,
-               let preference = DriveOfflinePreference.forShare(model.shareID),
-               resyncEnumerationServiceProperty.offlineRefresh.consumeWakeup(for: preference) {
-                observer.finishEnumeratingWithError(NSFileProviderError(.syncAnchorExpired))
-                return
-            }
-            #endif
             self.enumerateChanges(model.shareID, .workingSet, observers, syncAnchor, "WorkingSetEnumerator")
         } catch {
             observer.finishEnumeratingWithError(Errors.mapLegacyErrorToFileProviderError(Errors.failedToCreateModel))

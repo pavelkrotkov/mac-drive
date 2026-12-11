@@ -37,7 +37,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
     @SettingsStorage(UserDefaults.FileProvider.extensionPathKey.rawValue) var fileProviderExtensionPath: String?
     @SettingsStorage(UserDefaults.FileProvider.volumeLockCheckRequestedAtKey.rawValue) var volumeLockCheckRequestedAt: Double?
 
-    private var isForceRefreshing: Bool = false
+    @MainActor private var offlineScan: CancelToken?
 
     private let domain: NSFileProviderDomain // use domain to support multiple accounts
     private let manager: NSFileProviderManager
@@ -215,7 +215,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         NetworkSimulation.startObserving()
         #endif
         tower.connectionStateResource.startMonitoring()
-        self.startObservingNetworkState()
+        self.startObservingNetworkState(rootID)
         updateLastLineBeforeHanging()
 
         self.startObservingRunningAppChanges()
@@ -226,6 +226,9 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
 
         self.setUpKeepDownloadedObservers()
         observationCenter.addObserver(self, of: \.driveOfflineRequests) { [weak self] _ in
+            self?.refreshOfflinePolicy(rootID, changed: true)
+        }
+        observationCenter.addObserver(self, of: \.fullResyncInProgressKey) { [weak self] _ in
             self?.refreshOfflinePolicy(rootID)
         }
         refreshOfflinePolicy(rootID)
@@ -272,34 +275,45 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.trace("FileProviderExtension launched from \(extensionExecutablePath)", domain: .fileProvider)
     }
 
-    private func refreshOfflinePolicy(_ rootID: PDCore.NodeIdentifier) {
-        let preference = DriveOfflinePreference(shareID: rootID.shareID, defaults: Constants.appGroup.userDefaults)
-        Task { [offlineRefresh = resyncEnumerationService.offlineRefresh, weak self] in
-            await offlineRefresh.start(preference: preference, discover: { [weak self] in
-                guard let self, !self.resyncEnumerationService.fullResyncInProgress,
-                      !self.resyncEnumerationService.isForceRefreshing,
-                      let folder = self.tower.folderForNodeIdentifier(rootID, moc: self.tower.storage.backgroundContext)
-                else { throw NSFileProviderError(.cannotSynchronize) }
+    private func refreshOfflinePolicy(_ rootID: PDCore.NodeIdentifier, changed: Bool = false) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let service = resyncEnumerationService
+            let preference = DriveOfflinePreference(shareID: rootID.shareID, defaults: Constants.appGroup.userDefaults)
+            if changed || service.fullResyncInProgress {
+                offlineScan?.cancel()
+                offlineScan = nil
+            }
+            guard let request = preference.pendingRequest, !service.fullResyncInProgress,
+                  !RecoveryCoordination.isInProgress, keepDomainDisconnectedForCacheRebuild != true else { return }
 
+            if preference.isEnabled {
+                // ponytail: retry after reconnect or relaunch once Proton's scan retries run out.
+                guard offlineScan == nil else { return }
                 let cancel = CancelToken()
-                let config = ScanConfiguration(shouldIncludeDeletedItems: false,
-                                               collectScannedNodes: false,
-                                               skipFullyFetchedFolders: true)
-                try await withTaskCancellationHandler {
-                    try Task.checkCancellation()
-                    _ = try await self.tower.downloader.scanTrees(
-                        treesRootFolders: [folder], enumeration: { _, _ in },
-                        cancelToken: cancel, configuration: config
+                offlineScan = cancel
+                defer { if offlineScan === cancel { offlineScan = nil } }
+                do {
+                    let root = try await tower.rootFolder(moc: tower.storage.backgroundContext)
+                    guard root.identifier == rootID, offlineScan === cancel, !cancel.isCancelled else { return }
+                    _ = try await tower.downloader.scanTrees(
+                        treesRootFolders: [root], enumeration: { _, _ in }, cancelToken: cancel,
+                        configuration: ScanConfiguration(shouldIncludeDeletedItems: false,
+                                                         collectScannedNodes: false, skipFullyFetchedFolders: true)
                     )
-                } onCancel: {
-                    cancel.cancel()
+                } catch {
+                    guard !cancel.isCancelled else { return }
+                    Log.error("Offline scan interrupted", error: error, domain: .offlineAvailable)
+                    return
                 }
-            }, signal: { [weak self] in
-                guard let self else { throw CancellationError() }
-                try await self.manager.signalEnumerator(for: .workingSet)
-            }, onFailure: { error in
-                Log.error("Offline refresh pending, will retry", error: error, domain: .offlineAvailable)
-            })
+                guard offlineScan === cancel, !cancel.isCancelled else { return }
+            }
+
+            guard preference.pendingRequest == request, !service.fullResyncInProgress,
+                  service.changesEnumerationMode == .eventLoop || service.changesEnumerationMode == .finderUserActionRefresh else { return }
+            service.offlineRefreshRequest = request
+            service.startFinderActionRefresh()
+            reenumerateIfNecessary()
         }
     }
 
@@ -441,7 +455,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.event(.extensionInvalidate(.started(.init(
             domainIdentifier: domain.identifier.rawValue
         ))))
-        Task { [offlineRefresh = resyncEnumerationService.offlineRefresh] in await offlineRefresh.invalidate() }
+        Task { @MainActor [weak self] in self?.offlineScan?.cancel() }
         networkCancellable?.cancel()
         stopObservingRunningAppChanges()
         globalProgressServiceSource?.shutdown()
@@ -608,7 +622,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         self.observer = nil
     }
 
-    private func startObservingNetworkState() {
+    private func startObservingNetworkState(_ rootID: PDCore.NodeIdentifier) {
         networkCancellable = tower.connectionStateResource.state
             .sink { [weak self] state in
                 guard let self else { return }
@@ -617,6 +631,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
                     Log.info("Network offline — cancelling operations", domain: .fileProvider)
                     self.progresses.cancelAll(reason: .networkOffline)
                 case .reachable:
+                    self.refreshOfflinePolicy(rootID)
                     Log.info("Network online — file provider will retry operations", domain: .fileProvider)
                 }
             }
@@ -663,7 +678,6 @@ extension FileProviderExtension {
 
             switch containerItemIdentifier {
             case .workingSet:
-                refreshOfflinePolicy(rootID)
                 let wse = WorkingSetEnumerator(tower: tower,
                                                keepDownloadedManager: keepDownloadedManager,
                                                resyncEnumerationService: resyncEnumerationService,

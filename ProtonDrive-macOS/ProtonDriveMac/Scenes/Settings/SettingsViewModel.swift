@@ -44,7 +44,6 @@ protocol SettingsViewModelProtocol: ObservableObject {
     var isLaunchOnBootEnabled: Bool { get set }
     var alwaysKeepOffline: Bool { get set }
     var offlinePreferenceAvailable: Bool { get }
-    var offlineRefreshPending: Bool { get }
     var isFullResyncAlwaysVisible: Bool { get }
     var offersDomainRemovalOnSignOut: Bool { get }
     var launchOnBootUserFacingMessage: String? { get }
@@ -89,14 +88,12 @@ final class SettingsViewModel: SettingsViewModelProtocol {
     private var appUpdateService: AppUpdateServiceProtocol?
     private let accountInfo: AccountInfo
 
-    private let offlinePreference: DriveOfflinePreference?
-    var offlinePreferenceAvailable: Bool { offlinePreference != nil }
-    @Published private(set) var offlineRefreshPending = false
+    private let offlinePreference: DriveOfflinePreference
+    let offlinePreferenceAvailable: Bool
     @Published var alwaysKeepOffline: Bool {
         didSet {
-            guard oldValue != alwaysKeepOffline, let offlinePreference else { return }
+            guard oldValue != alwaysKeepOffline, offlinePreferenceAvailable else { return }
             offlinePreference.setEnabled(alwaysKeepOffline)
-            offlineRefreshPending = true
             actions.fileProvider.offlinePreferenceChanged()
         }
     }
@@ -130,12 +127,10 @@ final class SettingsViewModel: SettingsViewModelProtocol {
         self.accountInfo = accountInfo
         self.sessionVault = sessionVault
 
-        let preference: DriveOfflinePreference? = userActions.fileProvider.mainShareForOfflineSync().flatMap { shareID in
-            shareID.isEmpty ? nil : DriveOfflinePreference(shareID: shareID, defaults: Constants.appGroup.userDefaults)
-        }
-        offlinePreference = preference
-        alwaysKeepOffline = preference?.isEnabled ?? false
-        offlineRefreshPending = preference?.pendingRequest != nil
+        let shareID = userActions.fileProvider.mainShareForOfflineSync() ?? ""
+        offlinePreference = DriveOfflinePreference(shareID: shareID, defaults: Constants.appGroup.userDefaults)
+        offlinePreferenceAvailable = !shareID.isEmpty
+        alwaysKeepOffline = offlinePreference.isEnabled
 
         self.isLaunchOnBootEnabled = launchOnBootService.isLaunchOnBootEnabled
         self.launchOnBootUserFacingMessage = launchOnBootService.launchOnBootUserFacingMessage
@@ -151,14 +146,6 @@ final class SettingsViewModel: SettingsViewModelProtocol {
     }
     
     private func subscribeToNotifications() {
-        // Only while Settings is open. Acknowledgement covers metadata, not downloaded bytes.
-        Timer.publish(every: 3, on: .main, in: .common).autoconnect()
-            .sink { [weak self] _ in
-                guard let self, offlineRefreshPending, offlinePreference?.pendingRequest == nil else { return }
-                offlineRefreshPending = false
-            }
-            .store(in: &cancellables)
-
         sessionVault.userInfoPublisher
             .receive(on: DispatchQueue.main)
             .sink { [unowned self] userInfo in

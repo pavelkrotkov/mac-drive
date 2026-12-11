@@ -36,23 +36,8 @@ public struct DriveOfflinePreference {
         return request
     }
 
-    var needsDiscovery: Bool {
-        guard let pendingRequest, pendingRequest.hasPrefix("on:") else { return false }
-        return defaults.string(forKey: "driveOfflineDiscovered." + shareID) != pendingRequest
-    }
-
-    func finishDiscovery(_ token: String) {
-        guard pendingRequest == token else { return }
-        defaults.set(token, forKey: "driveOfflineDiscovered." + shareID)
-    }
-
-    var readyRequest: String? {
-        guard let token = pendingRequest else { return nil }
-        return token.hasPrefix("off:") || defaults.string(forKey: "driveOfflineDiscovered." + shareID) == token ? token : nil
-    }
-
     func finishEnumeration(_ token: String) {
-        guard readyRequest == token else { return }
+        guard pendingRequest == token else { return }
         defaults.set(token, forKey: "driveOfflineApplied." + shareID)
     }
 }
@@ -77,30 +62,6 @@ struct DriveOfflinePolicy {
             contentPolicy = .downloadEagerlyAndKeepDownloaded
         } else {
             contentPolicy = inherited ? .inherited : .downloadLazily
-        }
-    }
-}
-
-/// A request is acknowledged only after one uninterrupted, successful pass.
-/// Finder may abandon a pass or ask for the next page after another toggle.
-struct OfflineEnumeration {
-    private var request: String?
-    private var nextPage = 0
-
-    mutating func begin(page: Int, preference: DriveOfflinePreference) {
-        if page == 0 {
-            request = preference.readyRequest
-        } else if page != nextPage {
-            request = nil
-        }
-        nextPage = page + 1
-    }
-
-    mutating func finish(preference: DriveOfflinePreference, complete: Bool, more: Bool) {
-        if !complete { request = nil }
-        if !more, let request {
-            preference.finishEnumeration(request)
-            self.request = nil
         }
     }
 }

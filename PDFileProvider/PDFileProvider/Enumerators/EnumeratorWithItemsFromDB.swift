@@ -26,23 +26,23 @@ protocol EnumeratorWithItemsFromDB {
 extension EnumeratorWithItemsFromDB {
 
     func fetchPageFromDB(_ containerType: FileOperationEvent.ContainerType, _ page: Int, pageSize: Int, observers: [NSFileProviderEnumerationObserver], model: Model,
-                         pageResult: (_ complete: Bool, _ more: Bool) -> Void = { _, _ in }) {
+                         onIncomplete: () -> Void = {}) {
         Log.trace()
 
         let allChildren = model.childrenObserver.fetchedObjects
         Log.info("Fetched \(allChildren.count) nodes from DB", domain: .enumerating)
 
-        let batch = EnumerationPage(allChildren, page: page, size: pageSize)
-        guard !batch.rows.isEmpty else {
-            pageResult(page == 0, false)
+        let childrenGroups = allChildren.splitInGroups(of: pageSize)
+        guard childrenGroups.indices.contains(page) else {
+            if page != 0 { onIncomplete() }
             Log.event(.enumerateItems(.succeeded(.init(containerType: containerType, itemEnumerationMode: .db, enumeratedItemIDs: [], hasMorePages: false))))
             observers.forEach { $0.finishEnumerating(upTo: nil) }
             return
         }
-        var children = batch.rows
+        var children = childrenGroups[page]
 
         guard let moc = allChildren.first?.managedObjectContext else {
-            pageResult(false, false)
+            onIncomplete()
             Log.event(.enumerateItems(.failed(.init(containerType: containerType, errorMessage: "No MOC for allChildren"))))
             observers.forEach { $0.finishEnumerating(upTo: nil) }
             return
@@ -66,10 +66,11 @@ extension EnumeratorWithItemsFromDB {
                 return nil
             }
         }
+        if items.count != children.count { onIncomplete() }
         observers.forEach { $0.didEnumerate(items) }
 
-        let hasMorePages = batch.hasMore
-        pageResult(items.count == children.count, hasMorePages)
+        // A draft or a failed decryption must not hide later pages.
+        let hasMorePages = page + 1 < childrenGroups.count
 
         Log.event(.enumerateItems(.succeeded(.init(containerType: containerType, itemEnumerationMode: .db, enumeratedItemIDs: items.map(\.itemIdentifier.logIdentifier), hasMorePages: hasMorePages))))
 
