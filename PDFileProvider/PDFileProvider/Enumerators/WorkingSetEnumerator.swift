@@ -74,33 +74,34 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
         resyncEnumerationServiceProperty.workingSetEnumerationInProgress = false
     }
 
+    // Only a complete, ordered pass can acknowledge the request seen on its first page.
+    private func completionHook(for page: Int) -> NSFileProviderEnumerationObserver {
+        if page == 0 {
+            offlineRequest = resyncEnumerationServiceProperty.offlineRefreshRequest
+        } else if page != nextOfflinePage {
+            offlineRequest = nil
+        }
+        nextOfflinePage = page + 1
+        return WorkingSetEnumerationCompletionHook { [weak self] success in
+            guard let self else { return }
+            defer { offlineRequest = nil }
+            clearWorkingSetEnumerationFlagIfStillSet()
+            #if os(macOS)
+            guard success, let token = offlineRequest, let shareID = model?.shareID else { return }
+            DriveOfflinePreference.forShare(shareID)?.finishEnumeration(token)
+            #endif
+        }
+    }
+
     // MARK: Enumeration
 
     public func enumerateItems(for observer: NSFileProviderEnumerationObserver, startingAt page: NSFileProviderPage) {
         Log.event(.enumerateItems(.started(.init(containerType: .workingSet, pageNumber: page.int))))
 
-        // Clear the flag only when enumeration terminates (last page emitted or error thrown),
-        // not at the return of every `enumerateItems` call. Otherwise the coordinator would stop
-        // waiting after just the first page, while the working set may span many more pages.
-        let clearFlagIfStillSet: () -> Void = { [weak self] in self?.clearWorkingSetEnumerationFlagIfStillSet() }
-        if page.int == 0 {
-            offlineRequest = resyncEnumerationServiceProperty.offlineRefreshRequest
-        } else if page.int != nextOfflinePage {
-            offlineRequest = nil
-        }
-        nextOfflinePage = page.int + 1
-        let completionHook = WorkingSetEnumerationCompletionHook { [weak self] in
-            clearFlagIfStillSet()
-            #if os(macOS)
-            guard let self, let token = self.offlineRequest, let shareID = self.model?.shareID else { return }
-            DriveOfflinePreference.forShare(shareID)?.finishEnumeration(token)
-            #endif
-        }
-
         let observers: [NSFileProviderEnumerationObserver] = [
             observer,
             enumerationObserver?.items as? NSFileProviderEnumerationObserver,
-            completionHook
+            completionHook(for: page.int)
         ].compactMap { $0 }
 
         let pageNumber = page.rawValue.first ?? 0
@@ -112,7 +113,8 @@ public final class WorkingSetEnumerator: NSObject, NSFileProviderEnumerator, Enu
             model = try self.reinitializeModelIfNeeded()
         } catch {
             observer.finishEnumeratingWithError(Errors.mapLegacyErrorToFileProviderError(Errors.failedToCreateModel))
-            clearFlagIfStillSet()
+            offlineRequest = nil
+            clearWorkingSetEnumerationFlagIfStillSet()
             Log.event(.enumerateItems(.failed(.init(
                 containerType: .workingSet,
                 errorMessage: "Failed to enumerate items due to model failing to be created"
@@ -164,10 +166,10 @@ extension WorkingSetEnumerator: EnumeratorWithChanges {
 }
 
 private final class WorkingSetEnumerationCompletionHook: NSObject, NSFileProviderEnumerationObserver {
-    private let onFinish: () -> Void
+    private let onFinish: (Bool) -> Void
     private var hasFinished = false
 
-    init(onFinish: @escaping () -> Void) {
+    init(onFinish: @escaping (Bool) -> Void) {
         self.onFinish = onFinish
     }
 
@@ -176,12 +178,12 @@ private final class WorkingSetEnumerationCompletionHook: NSObject, NSFileProvide
     func finishEnumerating(upTo nextPage: NSFileProviderPage?) {
         guard nextPage == nil, !hasFinished else { return }
         hasFinished = true
-        onFinish()
+        onFinish(true)
     }
 
     func finishEnumeratingWithError(_ error: any Error) {
         guard !hasFinished else { return }
         hasFinished = true
-        onFinish()
+        onFinish(false)
     }
 }

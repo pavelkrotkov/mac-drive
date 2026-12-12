@@ -25,24 +25,22 @@ struct OfflineTests {
     static func main() throws {
         testPolicy()
         testPreference()
+        testRestartAndRapidToggles()
         try testFinderMenus()
     }
 
     static func testPolicy() {
-        for marked in [false, true] {
-            for inherited in [false, true] {
-                let normal: NSFileProviderContentPolicy = marked ? .downloadEagerlyAndKeepDownloaded :
-                    (inherited ? .inherited : .downloadLazily)
-                for enabled in [false, true] {
-                    for eligible in [false, true] {
-                        let policy = DriveOfflinePolicy(enabled: enabled, identifier: .init("new/share"),
-                                                        eligible: eligible, marked: marked, inherited: inherited)
-                        let expected: NSFileProviderContentPolicy = enabled
-                            ? (eligible ? .downloadEagerlyAndKeepDownloaded : .downloadLazily) : normal
-                        precondition(policy.contentPolicy == expected)
-                        precondition(policy.showsBadge == (expected != .downloadLazily))
-                    }
-                }
+        let pins: [(Bool, Bool, NSFileProviderContentPolicy)] = [
+            (false, false, .downloadLazily), (false, true, .inherited),
+            (true, false, .downloadEagerlyAndKeepDownloaded), (true, true, .downloadEagerlyAndKeepDownloaded)
+        ]
+        for (marked, inherited, normal) in pins {
+            for (enabled, eligible, expected) in [(false, false, normal), (false, true, normal),
+                                                  (true, false, .downloadLazily), (true, true, .downloadEagerlyAndKeepDownloaded)] {
+                let policy = DriveOfflinePolicy(enabled: enabled, identifier: .init("new/share"),
+                                                eligible: eligible, marked: marked, inherited: inherited)
+                precondition(policy.contentPolicy == expected)
+                precondition(policy.showsBadge == (expected != .downloadLazily))
             }
         }
         let root = DriveOfflinePolicy(enabled: true, identifier: .rootContainer, eligible: true, marked: false, inherited: false)
@@ -62,6 +60,18 @@ struct OfflineTests {
         a.setEnabled(true)
         precondition(a.pendingRequest == first && !b.isEnabled)
 
+        b.setEnabled(true)
+        a.setEnabled(false)
+        a.finishEnumeration(a.pendingRequest!)
+        precondition(a.pendingRequest == nil && !a.isEnabled && b.isEnabled)
+        print("PASS  missing share, account isolation and disable")
+    }
+
+    static func testRestartAndRapidToggles() {
+        let store = MemoryDefaults()
+        let a = DriveOfflinePreference(shareID: "A", defaults: store)
+        a.setEnabled(true)
+        let first = a.pendingRequest!
         let restarted = DriveOfflinePreference(shareID: "A", defaults: store)
         precondition(restarted.pendingRequest == first)
         a.setEnabled(false)
@@ -74,21 +84,22 @@ struct OfflineTests {
         let futureItem = DriveOfflinePolicy(enabled: restarted.isEnabled, identifier: .init("new/A"),
                                             eligible: true, marked: false, inherited: false)
         precondition(futureItem.contentPolicy == .downloadEagerlyAndKeepDownloaded)
-        b.setEnabled(true)
-        a.setEnabled(false)
-        a.finishEnumeration(a.pendingRequest!)
-        precondition(a.pendingRequest == nil && !a.isEnabled && b.isEnabled)
-        print("PASS  account isolation, restart, rapid toggles, future unmarked items and disable")
+        print("PASS  restart, rapid toggles and future unmarked items")
     }
 
-    static func testFinderMenus() throws {
+    static func finderRules() throws -> [NSPredicate] {
         let url = URL(fileURLWithPath: "ProtonDrive-macOS/ProtonDriveFileProviderMac/Info.plist")
         let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as! [String: Any]
         let ext = plist["NSExtension"] as! [String: Any]
         let actions = ext["NSExtensionFileProviderActions"] as! [[String: String]]
-        for action in ["keep_downloaded", "remove_download"] {
+        return ["keep_downloaded", "remove_download"].map { action in
             let entry = actions.first { $0["NSExtensionFileProviderActionIdentifier"]!.hasSuffix("." + action) }!
-            let rule = NSPredicate(format: entry["NSExtensionFileProviderActionActivationRule"]!)
+            return NSPredicate(format: entry["NSExtensionFileProviderActionActivationRule"]!)
+        }
+    }
+
+    static func testFinderMenus() throws {
+        for rule in try finderRules() {
             for enabled in [false, true] {
                 for root in [false, true] {
                     let item: [String: Any] = [

@@ -275,45 +275,57 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.trace("FileProviderExtension launched from \(extensionExecutablePath)", domain: .fileProvider)
     }
 
+    private var canRefreshOfflinePolicy: Bool {
+        let service = resyncEnumerationService
+        return !service.fullResyncInProgress && !RecoveryCoordination.isInProgress
+            && keepDomainDisconnectedForCacheRebuild != true
+            && (service.changesEnumerationMode == .eventLoop || service.changesEnumerationMode == .finderUserActionRefresh)
+    }
+
     private func refreshOfflinePolicy(_ rootID: PDCore.NodeIdentifier, changed: Bool = false) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let service = resyncEnumerationService
-            let preference = DriveOfflinePreference(shareID: rootID.shareID, defaults: Constants.appGroup.userDefaults)
-            if changed || service.fullResyncInProgress {
-                offlineScan?.cancel()
-                offlineScan = nil
-            }
-            guard let request = preference.pendingRequest, !service.fullResyncInProgress,
-                  !RecoveryCoordination.isInProgress, keepDomainDisconnectedForCacheRebuild != true else { return }
+            if changed || resyncEnumerationService.fullResyncInProgress { cancelOfflineScan() }
+            await applyOfflinePolicy(rootID)
+        }
+    }
 
-            if preference.isEnabled {
-                // ponytail: retry after reconnect or relaunch once Proton's scan retries run out.
-                guard offlineScan == nil else { return }
-                let cancel = CancelToken()
-                offlineScan = cancel
-                defer { if offlineScan === cancel { offlineScan = nil } }
-                do {
-                    let root = try await tower.rootFolder(moc: tower.storage.backgroundContext)
-                    guard root.identifier == rootID, offlineScan === cancel, !cancel.isCancelled else { return }
-                    _ = try await tower.downloader.scanTrees(
-                        treesRootFolders: [root], enumeration: { _, _ in }, cancelToken: cancel,
-                        configuration: ScanConfiguration(shouldIncludeDeletedItems: false,
-                                                         collectScannedNodes: false, skipFullyFetchedFolders: true)
-                    )
-                } catch {
-                    guard !cancel.isCancelled else { return }
-                    Log.error("Offline scan interrupted", error: error, domain: .offlineAvailable)
-                    return
-                }
-                guard offlineScan === cancel, !cancel.isCancelled else { return }
-            }
+    @MainActor
+    private func applyOfflinePolicy(_ rootID: PDCore.NodeIdentifier) async {
+        let preference = DriveOfflinePreference(shareID: rootID.shareID, defaults: Constants.appGroup.userDefaults)
+        guard let request = preference.pendingRequest, canRefreshOfflinePolicy else { return }
+        if preference.isEnabled {
+            guard await scanOfflineTree(rootID) else { return }
+        }
+        guard preference.pendingRequest == request, canRefreshOfflinePolicy else { return }
+        resyncEnumerationService.offlineRefreshRequest = request
+        resyncEnumerationService.startFinderActionRefresh()
+        reenumerateIfNecessary()
+    }
 
-            guard preference.pendingRequest == request, !service.fullResyncInProgress,
-                  service.changesEnumerationMode == .eventLoop || service.changesEnumerationMode == .finderUserActionRefresh else { return }
-            service.offlineRefreshRequest = request
-            service.startFinderActionRefresh()
-            reenumerateIfNecessary()
+    @MainActor
+    private func cancelOfflineScan() {
+        offlineScan?.cancel()
+        offlineScan = nil
+    }
+
+    @MainActor
+    private func scanOfflineTree(_ rootID: PDCore.NodeIdentifier) async -> Bool {
+        guard offlineScan == nil else { return false }
+        let cancel = CancelToken()
+        offlineScan = cancel
+        defer { if offlineScan === cancel { offlineScan = nil } }
+        do {
+            let root = try await tower.rootFolder(moc: tower.storage.backgroundContext)
+            guard root.identifier == rootID, offlineScan === cancel else { return false }
+            let config = ScanConfiguration(shouldIncludeDeletedItems: false, collectScannedNodes: false, skipFullyFetchedFolders: true)
+            _ = try await tower.downloader.scanTrees(treesRootFolders: [root], enumeration: { _, _ in },
+                                                     cancelToken: cancel, configuration: config)
+            return offlineScan === cancel
+        } catch {
+            // ponytail: retry on reconnect or relaunch after Proton's scan retries run out.
+            if offlineScan === cancel { Log.error("Offline scan interrupted", error: error, domain: .offlineAvailable) }
+            return false
         }
     }
 
@@ -455,8 +467,7 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.event(.extensionInvalidate(.started(.init(
             domainIdentifier: domain.identifier.rawValue
         ))))
-        Task { @MainActor [weak self] in self?.offlineScan?.cancel() }
-        networkCancellable?.cancel()
+        stopObservingNetworkState()
         stopObservingRunningAppChanges()
         globalProgressServiceSource?.shutdown()
         globalProgressServiceSource = nil
@@ -620,6 +631,11 @@ class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension, NSFile
         Log.info("Stop observing app running changes", domain: .application)
         self.observer?.invalidate()
         self.observer = nil
+    }
+
+    private func stopObservingNetworkState() {
+        networkCancellable?.cancel()
+        Task { @MainActor [weak self] in self?.cancelOfflineScan() }
     }
 
     private func startObservingNetworkState(_ rootID: PDCore.NodeIdentifier) {

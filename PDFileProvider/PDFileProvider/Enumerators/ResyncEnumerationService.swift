@@ -19,6 +19,7 @@ import FileProvider
 import Foundation
 import CoreData
 import ProtonCoreCryptoGoInterface
+import ProtonCoreUtilities
 @preconcurrency import PDCore
 
 /// Shared paging parameters for both change-enumeration paths (resync offset paging and the event loop).
@@ -77,7 +78,11 @@ public final class ResyncEnumerationService {
     @RawRepresentableSettingsStorage(UserDefaults.FileProvider.shouldReenumerateItemsKey.rawValue, defaultValue: ChangesEnumerationMode.eventLoop) public private(set) var changesEnumerationMode: ChangesEnumerationMode
 
     public var isForceRefreshing: Bool = false
-    public var offlineRefreshRequest: String?
+    private var offlineRequest = Atomic<String?>(nil)
+    public var offlineRefreshRequest: String? {
+        get { offlineRequest.value }
+        set { offlineRequest.mutate { $0 = newValue } }
+    }
 
     /// Test override for the update-decryption group size; nil uses the production value.
     var decryptionGroupSizeOverrideForTesting: Int?

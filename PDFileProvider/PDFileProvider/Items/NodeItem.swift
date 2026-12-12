@@ -22,6 +22,12 @@ import UniformTypeIdentifiers
 #if os(macOS)
 public var PDFileProviderDecryptName: (Node) throws -> String = { try $0.decryptNameWithCryptoGo(signatureKeys: []) }
 
+private extension Node {
+    var canKeepOffline: Bool {
+        state == .active && isDownloadable && !isTrashInheriting && (self as? File)?.isDraft() != true
+    }
+}
+
 extension DriveOfflinePreference {
     private static let sharedDefaults = UserDefaults(suiteName: PDCore.Constants.appGroup)
 
@@ -331,8 +337,7 @@ public class NodeItem: NSObject, NSFileProviderItem {
         let policy = DriveOfflinePolicy(
             enabled: enabled,
             identifier: itemIdentifier,
-            eligible: node.state == .active && node.isDownloadable && !node.isTrashInheriting
-                && (node as? File)?.isDraft() != true,
+            eligible: node.canKeepOffline,
             marked: node.isMarkedOfflineAvailable,
             inherited: node.isInheritingOfflineAvailable
         )
@@ -411,7 +416,12 @@ public class NodeItem: NSObject, NSFileProviderItem {
 }
 
 #if os(macOS)
-extension NodeItem: NSFileProviderItemDecorating {}
+extension NodeItem: NSFileProviderItemDecorating {
+    private func hasSameFinderMetadata(as other: NodeItem) -> Bool {
+        decorations == other.decorations && contentPolicy == other.contentPolicy
+            && (userInfo?["drive_offline"] as? Bool) == (other.userInfo?["drive_offline"] as? Bool)
+    }
+}
 #endif
 
 public extension NodeItem {
@@ -431,8 +441,7 @@ public extension NodeItem {
 #if os(macOS)
         return areBaseFieldsSame &&
             isCreationDateSame &&
-            lhs.decorations == rhs.decorations &&
-            lhs.contentPolicy == rhs.contentPolicy &&
+            lhs.hasSameFinderMetadata(as: rhs) &&
             lhs.itemVersion.contentVersion == rhs.itemVersion.contentVersion &&
             MetadataVersion(from: lhs.itemVersion.metadataVersion)! == MetadataVersion(from: rhs.itemVersion.metadataVersion)!
 #endif
